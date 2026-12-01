@@ -384,7 +384,10 @@ class MuPdfFile(pymupdf.Document):
             opf_path = pathlib.Path(xml.etree.ElementTree.fromstring(
                 z.read("META-INF/container.xml")).find(
                 ".//{*}rootfile").attrib["full-path"])
-            opf = xml.etree.ElementTree.fromstring(z.read(f'{opf_path}'))
+            try:
+                opf = xml.etree.ElementTree.fromstring(z.read(f'{opf_path}'))
+            except KeyError as _:
+                return None
 
             # Method A: EPUB 3 standard (item with properties="cover-image")
             try:
