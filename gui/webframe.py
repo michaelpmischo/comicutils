@@ -1,21 +1,17 @@
 #!/usr/bin/env python3
-import http, sys, io, pathlib, copy, urllib, typing, html
-import PIL.Image, PIL.ImageTk, PIL.ImageOps, tkinter, tkinter.ttk, tkinter.filedialog
-
-# For testing..
-if __name__ == '__main__':
-    sys.path.append(f"{pathlib.Path(__file__).resolve().parent.parent.parent}")
-    from comicutils.comics.comic import Comic
-    from comicutils.comics import epub
-    from comicutils.gui import readframe, menubar, popup, navigationframe
-    from comicutils.utils import packages
-else:
-    from ..comics.comic import Comic
-    from ..comics import epub
-    from . import readframe, menubar, popup, navigationframe
-    from ..utils import packages
-
-packages.require({
+import http, sys, io, pathlib, copy, urllib, typing
+import tkinter, tkinter.ttk, tkinter.filedialog
+sys.path.append(f"{pathlib.Path(__file__).resolve().parent.parent.parent}")
+from comicutils.gui.readframe import ReadFrame, VERTICAL_SCROLL
+from comicutils.gui.popups import ProgressBar
+from comicutils.gui.navigationframe import NavigationFrame
+from comicutils.books import Book
+from comicutils.utils import require
+require({
+'PIL': ('PIL', 'pillow'),
+    'PIL.Image': ('PIL.Image', 'pillow'),
+    'PIL.ImageTk': ('PIL.ImageTk', 'pillow'),
+    'PIL.ImageOps': ('PIL.ImageOps', 'pillow'),
     "tkinterweb": ("tkinterweb", "tkinterweb[html,images,svg]"),
     "tkextrafont": ("tkextrafont", "tkextrafont")},
     __name__)
@@ -24,7 +20,7 @@ packages.require({
 # =============================================================================
 # WebReadFrame
 # =============================================================================
-class WebReadFrame(readframe.ReadFrame): #, tkinterweb.HtmlFrame):
+class WebReadFrame(ReadFrame): #, tkinterweb.HtmlFrame):
     __SCALE = 1.5
 
     __FORMAT_PRE = '''<style>
@@ -36,14 +32,15 @@ class WebReadFrame(readframe.ReadFrame): #, tkinterweb.HtmlFrame):
 '''
     __FORMAT_POST = '''</div>'''
 
-    def __init__(self, master_in: tkinter.Misc, comic_in: Comic, **args_in):
-        super().__init__(master_in, comic_in, orient=readframe.VERTICAL_SCROLL, bg=self._BACKGROUND, **args_in)
+    def __init__(self, master_in: tkinter.Misc,
+                 book_in: typing.Union[str, pathlib, Book], **args_in):
+        super().__init__(master_in, book_in, orient=VERTICAL_SCROLL, bg=self._BACKGROUND, **args_in)
         pathlib.Path("message.log").resolve().write_text("")
         self.__locations , self.__images= {}, []
         row, col = 0, 0
         self.rowconfigure(row, weight=1)
         self.columnconfigure(col, weight=1)
-        self.__navigation = navigationframe.NavigationFrame(self, (), **args_in)
+        self.__navigation = NavigationFrame(self, (), **args_in)
         self.__navigation.subscribe("selected", self.__navigate)
 
         # self.__navigation = tkinter.ttk.Treeview(
@@ -87,9 +84,9 @@ class WebReadFrame(readframe.ReadFrame): #, tkinterweb.HtmlFrame):
             s for (n, s) in self.__frame.children.items() if "scrollbar" in n)
 
     @typing.override
-    @readframe.ReadFrame.comic.setter
-    def comic(self, comic_in: Comic):
-        readframe.ReadFrame.comic.fset(self, comic_in)
+    @ReadFrame.book.setter
+    def book(self, book_in: Book):
+        ReadFrame.book.fset(self, book_in)
         self.load()
 
     def zoom(self, x_in: int, y_in: int, zoom_in: bool):
@@ -100,12 +97,12 @@ class WebReadFrame(readframe.ReadFrame): #, tkinterweb.HtmlFrame):
     @typing.override
     def _draw(self, page_in: list[int] = None,
               reverse_in: bool = False,
-              progress_in: popup.ProgressBar = None):
+              progress_in: ProgressBar = None):
         page_in = self.pages[0] if page_in is None else page_in[0] if (
                 isinstance(page_in, (list, tuple))) else page_in
         if isinstance(page_in, int):
             self.pages = page_in
-            page_in = self.comic[page_in]
+            page_in = self.book[page_in]
         try:
             if isinstance(page_in, pathlib.Path):
                 self.__frame.load_file(f"{page}", decode="utf-8", force=True)
@@ -129,7 +126,7 @@ class WebReadFrame(readframe.ReadFrame): #, tkinterweb.HtmlFrame):
     @typing.override
     def load(self):
         super().load()
-        self.__navigation.load(self.comic)
+        self.__navigation.load(self.book)
 
     def __navigate(self, event_in: tkinter.Event) -> None:
         try:
@@ -151,7 +148,7 @@ class WebReadFrame(readframe.ReadFrame): #, tkinterweb.HtmlFrame):
         the appearance of already-loaded documents.
         :return: None
         """
-        for item in [i for i in self.comic.archive().infolist() if (
+        for item in [i for i in self.book.archive().infolist() if (
                 i.type == epub.ITEM_STYLE)]:
             self.__frame.add_css(item.text, priority="author")
 
@@ -195,7 +192,7 @@ class WebReadFrame(readframe.ReadFrame): #, tkinterweb.HtmlFrame):
         as arguments.
         """
         if not success_in:
-            item = self.comic.archive().getinfo(url_in)
+            item = self.book.archive().getinfo(url_in)
             if type_in == "image":
                 pass
             elif type_in == "stylesheet":
@@ -210,12 +207,12 @@ class WebReadFrame(readframe.ReadFrame): #, tkinterweb.HtmlFrame):
         """
         if self.__is_url(url_in):
             self.__frame.load_url(url_in)
-        elif self.comic.archive().getinfo(url_in) is not None:
+        elif self.book.archive().getinfo(url_in) is not None:
             self.__frame.load_html(
-                self.comic.archive().getinfo(url_in).text)
+                self.book.archive().getinfo(url_in).text)
         else:
             self.__frame.load_html(
-                self.comic.archive().get_item_with_href(
+                self.book.archive().get_item_with_href(
                     utl_in))
 
     def __form(self, url_in: str, data_in: any = "",
@@ -245,7 +242,7 @@ class WebReadFrame(readframe.ReadFrame): #, tkinterweb.HtmlFrame):
         encoding. The callback must return the following: url, data, file type,
         and HTTP code.
         """
-        item = self.comic.archive().getinfo(url_in)
+        item = self.book.archive().getinfo(url_in)
         if item is not None:
             if item.type in [epub.ITEM_IMAGE, epub.ITEM_COVER]:
                 data = io.BytesIO()
@@ -291,7 +288,7 @@ class WebReadFrame(readframe.ReadFrame): #, tkinterweb.HtmlFrame):
     def _next(self):
         if self.pages:
             self.pages = [max(self.pages) + 1] if max(
-                self.pages) + 1 < self.comic.number_of_pages else self.pages
+                self.pages) + 1 < self.book.number_of_pages else self.pages
             if self.changed:
                 self.__navigation.selected = max(self.pages)
                 self.draw()
@@ -301,7 +298,7 @@ class WebReadFrame(readframe.ReadFrame): #, tkinterweb.HtmlFrame):
         if not self._page_turning:
             try:
                 self._page_turning = True
-                self.pages = [self.comic.number_of_pages - 1]
+                self.pages = [self.book.number_of_pages - 1]
                 if self.changed:
                     self.__navigation.selected = max(self.pages)
                     self.draw()
@@ -388,9 +385,9 @@ def load(frame_in: WebReadFrame):
             tkinter.filedialog.askopenfilename(
                 title="Select a File",
                 filetypes=[
-                    ("Comic", " ".join(Comic.TYPES.keys())),
+                    ("Comic", " ".join(Book.EXTENSIONS)),
                     ("All Files", "*.*")])).resolve()
-        if file.is_file() and file.suffix in Comic.TYPES.keys():
+        if file.is_file() and file.suffix in Book.EXTENSIONS:
             frame_in.file = file
             frame_in.draw()
 
@@ -403,9 +400,8 @@ if __name__ == "__main__":
     root = tkinter.Tk()
     root.geometry("900x800")
     file = pathlib.Path(__file__).parent.parent / "test" / "Masou Gakuen HxH vol.01.epub"
-    #comic = epub.EPubFile(file, mode='r')
-    book = Comic(file, root)
-    webframe = WebReadFrame(root, book)
+    #book = epub.EPubFile(file, mode='r')
+    webframe = WebReadFrame(root, file)
 
     col, row = 0, 0
     frame1 = tkinter.Frame(root, padx=0, pady=0)
@@ -414,7 +410,7 @@ if __name__ == "__main__":
     col += 1
 
     prev = tkinter.Button(
-        frame1, text="<- Prev", command=lambda: webframe.goto(readframe.ReadFrame.PREVIOUS),
+        frame1, text="<- Prev", command=lambda: webframe.goto(ReadFrame.PREVIOUS),
         padx=0,pady=0, font=("Impact", 16, "bold"))
     prev.grid(row=row, column=col, sticky=tkinter.NSEW)
     col += 1
@@ -426,7 +422,7 @@ if __name__ == "__main__":
     col += 1
 
     next = tkinter.Button(
-        frame1, text="Next ->", command=lambda: webframe.goto(readframe.ReadFrame.NEXT),
+        frame1, text="Next ->", command=lambda: webframe.goto(ReadFrame.NEXT),
         padx=0, pady=0, font=("Impact", 16, "bold"))
     next.grid(row=row, column=col, sticky=tkinter.NSEW)
     col += 1

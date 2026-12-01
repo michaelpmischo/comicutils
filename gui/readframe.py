@@ -1,18 +1,16 @@
 #!/usr/bin/env python3
-import sys, pathlib, types, tkinter, tkinter.ttk, tkinter.filedialog, abc
+import sys, pathlib, types, typing, tkinter, tkinter.ttk, tkinter.filedialog, abc
+sys.path.append(f"{pathlib.Path(__file__).resolve().parent.parent.parent}")
+from comicutils.books import Book, BOOKITEM_IMAGE, BOOKITEM_HTML
+from comicutils.gui.callbackmanager import CallbackManager
+from comicutils.gui.bindmanager import BindEventManager
+from comicutils.gui.menubars import ViewerContextMenu
+from comicutils.gui.popups import ProgressBar
+from comicutils.gui.navigationframe import NavigationFrame
 
-# For testing..
-if __name__ == '__main__':
-    sys.path.append(f"{pathlib.Path(__file__).resolve().parent.parent.parent}")
-    from comicutils.comics.comic import Comic
-    from comicutils.gui import callbackmanager, menubar, popup, navigationframe
-    from comicutils.utils import resolver
-else:
-    from ..comics.comic import Comic
-    from . import callbackmanager, menubar, popup, navigationframe
-    from ..utils import resolver
-
-# Constants
+# -----------------------------------------------------------------------------
+# Module Constants
+# -----------------------------------------------------------------------------
 VERTICAL_SCROLL = (tkinter.VERTICAL, "scroll")
 HORIZONTAL_SCROLL = (tkinter.HORIZONTAL, "scroll")
 DOUBLE_PAGES = (tkinter.HORIZONTAL, "pages")
@@ -20,51 +18,57 @@ SINGLE_PAGES = (tkinter.HORIZONTAL, "pages")
 ORIENTATIONS = [VERTICAL_SCROLL, HORIZONTAL_SCROLL, DOUBLE_PAGES, SINGLE_PAGES]
 
 
-# =============================================================================
+# -----------------------------------------------------------------------------
 # ReadFrame
-# =============================================================================
-class ReadFrame(abc.ABC, callbackmanager.CallbackManager, tkinter.ttk.Frame):
+# -----------------------------------------------------------------------------
+class ReadFrame(abc.ABC, CallbackManager, tkinter.Frame):
     # Navigation Constants
-    BEGINNING, PREVIOUS, NEXT, END, PAGE = 0, 1, 2, 3, 4
-
+    BEGINNING, PREVIOUS, NEXT, END, PAGE, CONTENTS = 0, 1, 2, 3, 4, 5
     _DEBUG = False
     _BACKGROUND = "gray"
-    _ICONS = resolver.icon_root()
-
     _ZOOM_STEP = 1.1
     _ZOOM_LIMITS = (0.2, 4.0)
 
-    def __init__(self, master_in: tkinter.Misc, comic_in: str | pathlib.Path | Comic = None, **args_in):
+    def __init__(self, master_in: tkinter.Misc,
+            book_in: typing.Union[str, pathlib.Path, Book] = None,
+            **args_in):
         # Member Variables
-        (self.__comic, self.__pages, self.__last_pages, self.__scale, self.__xscrollbar, self.__yscrollbar,
-         self.__draw_id, self.__orientation) = None, [], [], 1.0, None, None, None, None
+        (self.__book, self.__pages, self.__last_pages, self.__scale,
+         self.__xscrollbar, self.__yscrollbar, self.__draw_id,
+         self.__orientation, self.__pair, self.__last_pair, self._binds) = (
+            None, [], [], 1.0, None, None, None, None, 0, 0, BindEventManager())
         abc.ABC()
-        callbackmanager.CallbackManager.__init__(self, ["page", "scale", "double", "shadow", "fit"])
+        CallbackManager.__init__(
+            self, ["page", "scale", "double", "shadow", "fit"])
         self.__font = args_in.pop("font") if "font" in args_in.keys() else ("Impact", 12)
         self.orientation = args_in.pop("orient") if "orient" in args_in.keys() else DOUBLE_PAGES
         tkinter.Frame.__init__(self, master_in, **args_in)
-
-        # The Current Comic
-        self.__comic = Comic(comic_in, self.master) if (
-            isinstance(comic_in, (str, pathlib.Path))) else comic_in
 
         # Control Variables
         self.__page_drawing, self.__page_turning = (
             tkinter.BooleanVar(self, value=False),
             tkinter.BooleanVar(self, value=False))
 
-        self.__navigation = navigationframe.NavigationFrame(self, "Pages", 300)
+        self.__navigation = NavigationFrame(self, "Pages", 300)
         self.__navigation.subscribe("selected", self.__navigate)
 
-        self.__context = menubar.ViewerContextMenu(self, tearoff=False, font=self.__font)
+        self.__context = ViewerContextMenu(self, tearoff=False, font=self.__font)
         self.__context.subscribe("double", lambda: self._callback("double"))
         self.__context.subscribe("shadow", lambda: self._callback("shadow"))
         self.__context.subscribe("fit", lambda: self._callback("fit"))
         self.__context.subscribe("nav", self.__show_navigation)
+        self.bind("<Configure>", self._resize, add="+")
         self.__context_event = None
 
-        self.bind("<Configure>", self._resize, add="+")
-        # self.rowconfigure(0, weight=1)
+        # Set The Current Comic after mainloop
+        if isinstance(book_in, (str, pathlib.Path)):
+            self.after(100, lambda: setattr(self, "file", book_in))
+        elif isinstance(book_in, (Book, types.NoneType)):
+            self.after(100, lambda: setattr(self, "book", book_in))
+        else:
+            raise TypeError(
+                f"Invalid Comic/File: "
+                f"{type(book_in).__name__}")
 
     def rebind_tree(self, widget_in: tkinter.Widget = None):
         widget_in = widget_in if widget_in is not None else self
@@ -81,31 +85,41 @@ class ReadFrame(abc.ABC, callbackmanager.CallbackManager, tkinter.ttk.Frame):
                 self.rebind_tree(widget)
 
     @property
-    def comic(self) -> Comic:
-        return self.__comic
+    def book(self) -> Book:
+        return self.__book
 
-    @comic.setter
-    def comic(self, comic_in: Comic):
-        if isinstance(comic_in, (Comic, types.NoneType)):
-            self.__comic = comic_in
-            self.__navigation.load(comic_in)
+    @book.setter
+    def book(self, book_in: Book):
+        if isinstance(book_in, (Book, types.NoneType)):
+            self.__book = book_in
+            if self.__book is not None:
+                self.__book.wait_on_loading()
+            self.__navigation.load(book_in)
             self.__scale = 1.0
-            self.__pages = [0]
+            self.pages = [0]
+            self.pair = 0
         else:
             raise ValueError(
-                f"Invalid Comic: {type(comic_in).__name__}")
+                f"Invalid Comic: "
+                f"{type(book_in).__name__}")
 
     @property
     def file(self) -> pathlib.Path:
-        if self.__comic is not None:
-            return self.__comic.file
+        if self.__book is not None:
+            return self.__book.file
         else:
             return pathlib.Path("~").resolve()
 
     @file.setter
     def file(self, file_in: pathlib.Path):
+        self.set_file(file_in)
+
+    def set_file(self, file_in: pathlib.Path, **args_in):
         if isinstance(file_in, (str, pathlib.Path)):
-            self.comic = Comic(file_in, self.master)
+            self.book = Book(
+                file_in, [BOOKITEM_IMAGE, BOOKITEM_HTML], self,
+                (True if file_in.suffix != ".epub" else False),
+                **args_in)
         else:
             raise VaileError(
                 f"Invalid File: {type(file_in).__name__}.")
@@ -135,13 +149,38 @@ class ReadFrame(abc.ABC, callbackmanager.CallbackManager, tkinter.ttk.Frame):
     @pages.setter
     def pages(self, pages_in: list[int]):
         if isinstance(pages_in, (list, tuple, int)):
-            self.__last_pages = self.__pages
-            self.__pages = [pages_in] if isinstance(
-                pages_in, int) else pages_in
-            self._callback("page")
+            if ((self.__book is not None and
+                 0 <= min(pages_in) and max(pages_in) < len(self.__book.pages)) or
+                    self.__book is None):
+                self.__last_pages = self.__pages
+                self.__pages = [pages_in] if isinstance(
+                    pages_in, int) else pages_in
+                self._callback("page")
+            else:
+                raise ValueError(
+                    f"Pages Are Out of Range: {pair_in}")
         else:
             raise ValueError(
                 f"Invalid Pages: {type(pages_in).__name__}")
+
+    @property
+    def pair(self) -> int:
+        return self.__pair
+
+    @pair.setter
+    def pair(self, pair_in: int):
+        if isinstance(pair_in, int):
+            if ((self.__book is not None and
+                 0 <= pair_in < len(self.__book.pairs)) or
+                    self.__book is None):
+                self.__pair = pair_in
+            else:
+                raise ValueError(
+                    f"Pair Is Out of Range: {pair_in}")
+        else:
+            raise TypeError(
+                f"Invalid Pair: "
+                f"{type(pair_in).__name__}")
 
     @property
     def changed(self) -> bool:
@@ -149,9 +188,9 @@ class ReadFrame(abc.ABC, callbackmanager.CallbackManager, tkinter.ttk.Frame):
 
     @property
     def names(self) -> list[str]:
-        if self.__comic is not None:
-            return [self.__comic.files[p] for p in self.__pages]
-        else:
+        try:
+            return [self.book.pages[n][1].filename for n in self.pages]
+        except (AttributeError, IndexError) as _:
             return []
 
     @property
@@ -244,11 +283,13 @@ class ReadFrame(abc.ABC, callbackmanager.CallbackManager, tkinter.ttk.Frame):
             raise ValueError(
                 f"Invalid Horizontal Scrollbar: {type(scrollbar_in).__name__}")
 
-    def draw(self, reverse_in: bool = False):
-        if self.__comic is not None:
+    def draw(self, reverse_in: bool = False, bar: ProgressBar = None):
+        if self.__book is not None:
             self.__page_drawing.set(True)
-            bar = popup.ProgressBar(self, "Drawing...", "Drawing...") if (
-                    self.__orientation[1] == "scroll") else None
+            self.__book.wait_on_loading()
+            bar = bar if bar is not None else (
+                ProgressBar(self, "Drawing...", "Drawing...") if (
+                    self.__orientation[1] == "scroll") else None)
             # Cancel the previous draw call before starting a new one.
             self._draw_id = self.after(
                 25, self._draw, self.__pages, reverse_in, bar)
@@ -261,13 +302,14 @@ class ReadFrame(abc.ABC, callbackmanager.CallbackManager, tkinter.ttk.Frame):
     @abc.abstractmethod
     def _draw(self, pages_in: list[int] = None,
                reverse_in: bool = False,
-               progress_in: popup.ProgressBar = None):
+               progress_in: ProgressBar = None):
         pass
 
     def load(self):
-        if self.__comic is not None:
-            self.__comic.load()
+        if self.__book is not None:
+            # self.__book.load()
             self.pages = [0]
+            self.pair = 0
             self.draw()
 
     def wait_on_page_drawing(self):
@@ -278,7 +320,8 @@ class ReadFrame(abc.ABC, callbackmanager.CallbackManager, tkinter.ttk.Frame):
         if self.__page_turning.get():
             self.wait_variable(self.__page_turning)
 
-    def goto(self, where_in: int, page_in: int = None):
+    def goto(self, where_in: int,
+             page_in: typing.Union[int, typing.List[int], typing.Tuple[int, ...]] = None):
         if where_in == self.BEGINNING:
             self._beginning()
         elif where_in == self.PREVIOUS:
@@ -287,8 +330,13 @@ class ReadFrame(abc.ABC, callbackmanager.CallbackManager, tkinter.ttk.Frame):
             self._next()
         elif where_in == self.END:
             self._end()
-        elif where_in == self.PAGE and page_in is not None:
-            self._go(page_in)
+        elif where_in == self.CONTENTS:
+            self._contents()
+        elif (where_in == self.PAGE and
+              page_in is not None):
+            if isinstance(page_in, (list, tuple)):
+                page_in = min(page_in)
+                self._go(page_in)
 
     @abc.abstractmethod
     def _beginning(self):
@@ -306,17 +354,26 @@ class ReadFrame(abc.ABC, callbackmanager.CallbackManager, tkinter.ttk.Frame):
     def _end(self):
         pass
 
+    @abc.abstractmethod
+    def _contents(self):
+        pass
+
     def _go(self, page_in: int = None):
         self._page_turning = True
         try:
             if self.context.double:
-                self.pages = list([p for p in self.comic.pairs if page_in in p][0])
+                self.pages = list([p for p in self.book.pairs if page_in in p][0])
             else:
                 self.pages = [page_in]
+            self.pair = self.book.pairs.index(tuple(self.pages))
         except IndexError as _:
             pass
         finally:
             self._page_turning = False
+
+    def go_back(self):
+        if self.__book is not None:
+            self._go(min(self.__last_pages))
 
     @property
     def orientation(self):
@@ -381,14 +438,15 @@ class ReadFrame(abc.ABC, callbackmanager.CallbackManager, tkinter.ttk.Frame):
             self.context.grab_release()
 
     def __navigate(self, event_in: tkinter.Event):
-        page = self.__navigation.selected_info
-        if page is not None and 0 <= page < self.comic.number_of_pages:
+        page = self.__navigation.selected_page
+        if page is not None and 0 <= page < len(self.book):
             self.goto(self.PAGE, page)
 
     def __show_navigation(self):
         if self.context.navigation:
             self.__navigation.pack(side=tkinter.LEFT, fill=tkinter.Y)
-            self.__navigation.load(self.comic, min(self.pages))
+            self.__navigation.load(self.book, min(self.pages))
         else:
             self.__navigation.pack_forget()
             self.__navigation.clear()
+

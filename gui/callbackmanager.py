@@ -29,10 +29,13 @@ class CallbackManager:
 
     def _callback(self, call_in: str, event_in: tkinter.Event = None):
         if call_in in self.__callbacks.keys():
-            if event_in is None:
-                [call(**args) for call, args in self.__callbacks[call_in]["callbacks"]]
-            else:
-                [call(event_in, **args) for call, args in self.__callbacks[call_in]["callbacks"]]
+            try:
+                if event_in is None:
+                    [call(**args) for call, args in self.__callbacks[call_in]["callbacks"]]
+                else:
+                    [call(event_in, **args) for call, args in self.__callbacks[call_in]["callbacks"]]
+            except (ValueError, TypeError) as error:
+                raise error
         else:
             raise ValueError(
                 f"Invalid Callback Event: {event_in}\n"
@@ -52,6 +55,15 @@ class CallbackManager:
         if isinstance(widget_in, tkinter.Widget):
             try:
                 self.__callbacks[event_in]["widget"] = widget_in
+                if isinstance(widget_in, tkinter.Button):
+                    widget_in.configure(command=lambda: self._callback(event_in))
+                elif isinstance(widget_in, (tkinter.Text, tkinter.Entry)):
+                    widget_in.bind("<Return>", lambda e: self._callback(event_in, e))
+                elif isinstance(widget_in, tkinter.Label):
+                    widget_in.bind("<Button-1>", lambda e: self._callback(event_in, e))
+                else:
+                    print(f"Unknown Widget Signup: {type(
+                        widget_in).__name__}, No Automatic Bindings Set...")
                 return self._set_states()
             except KeyError as _:
                 pass

@@ -1,7 +1,14 @@
 #!/usr/bin/env python3
-import tkinter, pathlib, types
-import PIL, PIL.Image, PIL.ImageTk, PIL.ImageOps, PIL.ImageSequence
-
+import sys, tkinter, pathlib, types, typing
+sys.path.append(f"{pathlib.Path(__file__).parent.parent.parent}")
+from comicutils.utils import require
+require({
+    'PIL': ('PIL', 'pillow'),
+    'PIL.Image': ('PIL.Image', 'pillow'),
+    'PIL.ImageTk': ('PIL.ImageTk', 'pillow'),
+    'PIL.ImageOps': ('PIL.ImageOps', 'pillow'),
+    'PIL.ImageSequence': ('PIL.ImageSequence', 'pillow')},
+    __name__)
 
 # =============================================================================
 # AnimatedDrawer
@@ -25,8 +32,9 @@ class AnimatedDrawer:
             self.contain()
             self.draw()
         else:
-            raise ValueError(
-                f"Invalid Image: {image_in}")
+            raise TypeError(
+                f"Invalid Image: {type(
+                    image_in).__name__}")
 
     @property
     def scale(self) -> float:
@@ -163,7 +171,7 @@ class AnimatedCanvasDrawer(AnimatedDrawer):
         self.wait_page_change()
 
     def __change(self, image_in: PIL.Image.Image, reverse_in: bool = False, page_in: int = 0,
-                 value_in: int = 1, max_in: int = 5, delay_in: int = 50):
+                 value_in: int = 1, max_in: int = 5, delay_in: int = 250):
         if isinstance(image_in, (PIL.Image.Image, types.NoneType)):
             if (value_in < max_in and page_in >= 0 and self.image is not None and
                     self.image.filename != image_in.filename):
@@ -173,13 +181,14 @@ class AnimatedCanvasDrawer(AnimatedDrawer):
 
             self.__page_change.set(False)
             self.image = image_in
+            self.__canvas.tag_raise("links")
 
         else:
             raise ValueError(
                 f"Invalid Image: {type(image_in).__name__}")
 
     def ___change(self, image_in: PIL.Image.Image, reverse_in: bool = False, page_in: int = 0,
-                  value_in: int = 1, max_in: int = 5, delay_in: int = 50):
+                  value_in: int = 1, max_in: int = 5, delay_in: int = 250):
         size = tuple(round(s * self.scale) for s in [
             self.__canvas.winfo_width(),
             self.__canvas.winfo_height()])
@@ -204,7 +213,7 @@ class AnimatedCanvasDrawer(AnimatedDrawer):
         pages[0].paste(pages[1], ((0, 0) if page_in & 0x1 else (bottom_width, 0)))
         self.draw(pages[0])
         self.__id = self.__canvas.after(
-            round(delay_in / delay_in), self.__change, image_in, reverse_in, page_in, value_in + 1)
+            round(delay_in / max_in), self.__change, image_in, reverse_in, page_in, value_in + 1)
 
     def draw(self, frame_in: int | PIL.Image.Image = 0):
         try:
@@ -214,17 +223,20 @@ class AnimatedCanvasDrawer(AnimatedDrawer):
             self.__canvas.itemconfig(
                 self.__image_id,
                 image=self._photo)
+            self.__canvas.tag_raise("links")
             super().draw(frame_in)
         except IndexError as _:
             self._photo = None
             self.__canvas.itemconfig(
                 self.image_id,
                 image=self._photo)
+            self.__canvas.tag_raise("links")
 
     def itemconfig(self, **kwargs_io):
         if self.image is not None:
             self.__canvas.itemconfig(
                 self.__image_id, **kwargs_io)
+            self.__canvas.tag_raise("links")
 
     def coords(self, x_in: int, y_in: int, **kwargs_in):
         self.__canvas.coords(

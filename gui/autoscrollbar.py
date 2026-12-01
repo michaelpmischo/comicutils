@@ -1,15 +1,8 @@
 #!/usr/bin/env python3
 import tkinter, tkinter.ttk
-# For testing..
-if __name__ == '__main__':
-    sys.path.append(f"{pathlib.Path(__file__).resolve().parent.parent.parent}")
-    from comicutils.utils import resolver
-else:
-    from ..utils import resolver
 
 
 class AutoScrollbar(tkinter.ttk.Scrollbar):
-    ICONS = resolver.icon_root()
 
     """ A scrollbar that hides itself if it's not needed."""
     def __init__(self, master_io, target_in, **kw):

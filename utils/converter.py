@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-import pathlib, re, argparse, os
-from ..comics import comic
+import sys, pathlib, re, os
+sys.path.append(f'{pathlib.Path(__file__).parent.parent.parent}')
 
 
 # =============================================================================
@@ -10,6 +10,7 @@ class Converter:
     def __init__(self, path_in: pathlib.Path, path_out: pathlib.Path,
                  extension_in: str = None, strip_in: bool = None,
                  delete_in: bool = False):
+        from comicutils.book import Book
         self.__path_in = path_in.resolve()
         if not self.__path_in.exists():
             raise ValueError(
@@ -26,7 +27,7 @@ class Converter:
         else:
             self.__extension = extension_in
         if (self.__extension is not None and
-                self.__extension not in list(comic.Comic.TYPES.keys()) + ["auto"]):
+                self.__extension not in list(Book.EXTENSIONS) + ["auto"]):
             raise ValueError(
                 f"Error: Invalid Extension: {self.__extension}")
 
@@ -46,17 +47,20 @@ class Converter:
         print(f"Total Saved: {self.__total} Byte(s)")
 
     def __convert_directory(self, path_in: pathlib.Path = None):
+        from comicutils.book import Book
         path_in = path_in.resolve() if path_in is not None else self.__path_in
         print(f"Converting Directory: {path_in}...")
         for path in sorted([d for d in path_in.iterdir() if d.is_dir()]):
             self.__convert_directory(path)
-        for path in sorted([f for f in path_in.iterdir() if f.suffix in comic.Comic.TYPES.keys()]):
+        for path in sorted([f for f in path_in.iterdir() if (
+                f.suffix in Book.EXTENSIONS)]):
             if self.__strip:
                 self.__strip_retromag(path)
             else:
                 self.__convert_file(path)
 
     def __strip_retromag(self, file_in: pathlib.Path):
+        from comicutils.book import Book
         print(f"{"-"*80}\n{file_in}\n{"-"*80}")
         file_out = self.__get_file_out(file_in)
         if file_in == file_out:
@@ -64,7 +68,7 @@ class Converter:
             file_out.replace(file_in)
         print(f"Stripping: {file_out}")
         try:
-            with comic.Comic(file_in).archive('r') as archive_in, comic.Comic(file_out).archive('w') as archive_out:
+            with Book(file_in).archive('r') as archive_in, Book(file_out).archive('w') as archive_out:
                 for item in archive_in.infolist():
                     if (re.search(r"x-x-retromags", item.filename) or
                             pathlib.Path(item.filename).name.startswith(".")):
@@ -81,13 +85,14 @@ class Converter:
             print(f"{"-" * 80}\n")
 
     def __convert_file(self, file_in: pathlib.Path):
+        from comicutils.book import Book
         extension = self.__extension if self.__extension is not None else file_in.suffix
         print(f"{"-"*80}\n{file_in}\n{"-"*80}")
         file_out = self.__get_file_out(file_in)
         if file_in != file_out:
             print(f"Converting: {file_in}\n"
                   f"To:         {file_out}")
-            with comic.Comic(file_in).archive("r") as archive_in, comic.Comic(file_out).archive("w") as archive_out:
+            with Book(file_in).archive("r") as archive_in, Book(file_out).archive("w") as archive_out:
                 for item in archive_in.infolist():
                     print(f"Adding: {item.filename}")
                     data = archive_in.read(item.filename)

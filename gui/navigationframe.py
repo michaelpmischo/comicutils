@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
-import sys, pathlib
-import PIL.Image, PIL.ImageTk, PIL.ImageOps, tkinter, tkinter.ttk
-
-# For testing..
-if __name__ == '__main__':
-    sys.path.append(f"{pathlib.Path(__file__).resolve().parent.parent.parent}")
-    from comicutils.gui import callbackmanager
-    from comicutils.comics import comic
-else:
-    from . import callbackmanager
-    from ..comics import comic
+import sys, pathlib, typing, tkinter, tkinter.ttk
+sys.path.append(f"{pathlib.Path(__file__).resolve().parent.parent.parent}")
+from comicutils.gui.callbackmanager import CallbackManager
+from comicutils.books import Book
+from comicutils.utils import require
+require({
+    'PIL': ('PIL', 'pillow'),
+    'PIL.Image': ('PIL.Image', 'pillow'),
+    'PIL.ImageTk': ('PIL.ImageTk', 'pillow'),
+    'PIL.ImageOps': ('PIL.ImageOps', 'pillow'),},
+    __name__)
 
 
 # =============================================================================
 # ScrollWebFrame
 # =============================================================================
-class NavigationFrame(callbackmanager.CallbackManager, tkinter.Frame):
+class NavigationFrame(CallbackManager, tkinter.Frame):
     ITEM_PAD = 25
     def __init__(self, master_in: tkinter.Misc, title_in: str = "Navigation", max_width_in: int = None, columns_in: tuple=(), **args_in):
-        callbackmanager.CallbackManager.__init__(self, ["selected"])
+        CallbackManager.__init__(self, ["selected"])
         tkinter.Frame.__init__(self, master_in, **args_in)
         (self.__comic, self.__locations, self.__photos, self.__ignore_select,
          self.__load_id, self.__resize_id, self.__last_width, self.__max_width,
@@ -72,10 +72,11 @@ class NavigationFrame(callbackmanager.CallbackManager, tkinter.Frame):
             raise ValueError(
                 f"Invalid Page: {page_in}")
 
-    def load(self, comic_in: comic.Comic = None, page_in: int = None):
-        if comic_in is not None:
+    def load(self, book_in: Book = None, page_in: int = None):
+        if book_in is not None:
             self.selected = None
-            self.__comic = comic_in
+            self.__comic = book_in
+            self.__comic.wait_on_loading()
         # Create a progress bar here.
         self.__loading.set(True)
         if self.__load_id is not None:
@@ -92,11 +93,11 @@ class NavigationFrame(callbackmanager.CallbackManager, tkinter.Frame):
             width = min(self.__max_width, self.__navigation.winfo_width()) - self.ITEM_PAD
             if width <= 1:
                 return
-            for i, page in enumerate(self.__comic.pages):
+            for i, (name, page) in enumerate(self.__comic.pages):
                 self.__photos.append(
                     PIL.ImageTk.PhotoImage(
                         PIL.ImageOps.contain(
-                            page,
+                            page.object,
                             (width,
                              round(page.height * width / page.width)),
                             PIL.Image.LANCZOS)))

@@ -1,61 +1,85 @@
 #!/usr/bin/env python3
-import sys, pathlib, PIL.Image, PIL.ImageTk, PIL.ImageOps, tkinter, tkinter.ttk, tkinter.filedialog, typing
-# For testing..
-if __name__ == '__main__':
-    sys.path.append(f"{pathlib.Path(__file__).resolve().parent.parent.parent}")
-    from comicutils.comics.comic import Comic
-    from comicutils.gui import autoscrollbar, menubar, readframe, popup, gifplayer
-else:
-    from ..comics.comic import Comic
-    from . import autoscrollbar, menubar, readframe, popup, gifplayer
+import sys, pathlib, typing, webbrowser, types
+import tkinter, tkinter.ttk, tkinter.filedialog
+sys.path.append(f"{pathlib.Path(__file__).resolve().parent.parent.parent}")
+from comicutils.gui.autoscrollbar import AutoScrollbar
+from comicutils.gui.readframe import (
+    ReadFrame, VERTICAL_SCROLL, HORIZONTAL_SCROLL,
+    DOUBLE_PAGES, SINGLE_PAGES)
+from comicutils.gui.popups import ProgressBar
+from comicutils.gui.gifplayer import AnimatedCanvasDrawer
+from comicutils.books import Book
+from comicutils.utils import require, ICONS
+require({
+    'PIL': ('PIL', 'pillow'),
+    'PIL.Image': ('PIL.Image', 'pillow'),
+    'PIL.ImageTk': ('PIL.ImageTk', 'pillow'),
+    'PIL.ImageOps': ('PIL.ImageOps', 'pillow')},
+    __name__)
 
 
 # =============================================================================
 # CanvasReadFrame
 # =============================================================================
-class CanvasReadFrame(readframe.ReadFrame):
+class CanvasReadFrame(ReadFrame):
 
     __SHADOWS = [
-        (PIL.ImageOps.contain, readframe.ReadFrame._ICONS / "bookshadow.png"), #]
-        (PIL.Image.Image.resize, readframe.ReadFrame._ICONS / "bookshadow2.png")]
+        (PIL.ImageOps.contain, ICONS / "bookshadow.png"), #]
+        (PIL.Image.Image.resize, ICONS / "bookshadow2.png")]
 
-    def __init__(self, master_in: tkinter.Misc, comic_in: str | pathlib.Path | Comic = None,
-                 orient_in: tuple = readframe.DOUBLE_PAGES, **args_in):
-        super().__init__(master_in, comic_in, orient=orient_in, **args_in)
-
+    def __init__(self, master_in: tkinter.Misc,
+                 book_in: typing.Union[str, pathlib.Path, book.Book] = None,
+                 orient_in: tuple = DOUBLE_PAGES,
+                 margin_in: int = 0, **args_in):
+        super().__init__(master_in, book_in, orient=orient_in, **args_in)
         # Member Variables
-        (self.__pair, self.__grabbed, self.__objects, self.__manga) = (
-            0, False, [], False)
+        (self.__pair, self.__grabbed, self.__objects, self.__manga, self.__margin) = (
+            0, False, [], False, margin_in)
 
-        self.__openhand = f"@{self._ICONS / "open-hand.cur"}".replace('\\', '/')
-        self.__closehand = f"@{self._ICONS / "close-hand.cur"}".replace('\\', '/')
+        self.__openhand = f"@{ICONS / "open-hand.cur"}".replace('\\', '/')
+        self.__closehand = f"@{ICONS / "close-hand.cur"}".replace('\\', '/')
 
         self.__reader = tkinter.Frame(self, bg=self._BACKGROUND, bd=0, highlightthickness=0)
 
         # Create the canvas Widget
         self.__canvas = tkinter.Canvas(self.__reader, bg=self._BACKGROUND, bd=2, highlightthickness=2)
-        self.__canvas.drawers, self.__canvas.image_ids, self.__canvas.images = [], [], []
+        (self.__canvas.drawers, self.__canvas.image_ids,
+         self.__canvas.images, self.__canvas.link_binds) = [], [], [], []
         for tag in ["left", "right"]:
             self.__canvas.drawers.append(
-                gifplayer.AnimatedCanvasDrawer(
+                AnimatedCanvasDrawer(
                     self.__canvas, None,
                     self.__canvas.winfo_width() // 2, 0,
-                    anchor=tkinter.NW, tag=tag))
-            self.__canvas.tag_bind(tag, "<Enter>", lambda event: self.__page_enter())
-            self.__canvas.tag_bind(tag, "<Leave>", lambda event: self.__page_leave())
+                    anchor=tkinter.NW, tags=(tag, "pages")))
+            # self.__canvas.tag_bind(tag, "<Enter>", self.__page_enter, add='+')
+            # self.__canvas.tag_bind(tag, "<Leave>", self.__page_leave, add='+')
+            # self.__canvas.tag_bind(tag, '<ButtonPress-1>', self.__move_from, add='+')
+            # self.__canvas.tag_bind(tag, '<B1-Motion>', self.__move_to, add='+')
+            # self.__canvas.tag_bind(tag, "<ButtonRelease-1>", self.__released, add='+')
+        self._binds.bind("pages", "<Enter>", self.__canvas, self.__page_enter)
+        self._binds.bind("pages", "<Leave>", self.__canvas, self.__page_leave)
+        self._binds.bind("pages", '<ButtonPress-1>', self.__canvas, self.__move_from)
+        self._binds.bind("pages", '<B1-Motion>', self.__canvas, self.__move_to)
+        self._binds.bind("pages", '<ButtonRelease-1>', self.__canvas, self.__released)
 
         self.__shadow = None
         self.__shadow_id = self.__canvas.create_image(
             self.__canvas.winfo_width() // 2, 0,
-                anchor=tkinter.NW)
+                anchor=tkinter.NW, tags="shadow")
+        self.__shadow_binds = []
+        # Add binds to the shadow so that it still triggers events
+        # without a callback.
+        for e in ["<Enter>", "<Leave>", '<ButtonPress-1>', '<B1-Motion>', '<ButtonRelease-1>']:
+            self.__shadow_binds.append(
+                (e, self._binds.bind("shadow", e, self.__canvas, None)))
 
         # Create the vertical scrollbar widget
-        self.yscrollbar = autoscrollbar.AutoScrollbar(
+        self.yscrollbar = AutoScrollbar(
             self.__reader, self.__canvas, orient=tkinter.VERTICAL, command=self.__canvas.yview)
         self.__canvas.configure(yscrollcommand=self.yscrollbar.set)
 
         # Create the horizontal scrollbar widget
-        self.xscrollbar = autoscrollbar.AutoScrollbar(
+        self.xscrollbar = AutoScrollbar(
             self.__reader, self.__canvas, orient=tkinter.HORIZONTAL, command=self.__canvas.xview)
         self.__canvas.configure(xscrollcommand=self.xscrollbar.set)
         # Configure the layout manager for the fram.
@@ -64,9 +88,6 @@ class CanvasReadFrame(readframe.ReadFrame):
         self.__canvas.pack(fill=tkinter.BOTH, expand=True)
 
         # Bond Events
-        self.__canvas.bind('<ButtonPress-1>', self.__move_from)
-        self.__canvas.bind('<B1-Motion>',     self.__move_to)
-        self.__canvas.bind("<ButtonRelease-1>", self.__released)
         self.subscribe("double", self.__set_double)
         self.subscribe("shadow", self.__set_shadow)
         self.subscribe("fit", self.fit)
@@ -74,14 +95,13 @@ class CanvasReadFrame(readframe.ReadFrame):
         self.rebind_tree(self.__reader)
 
     @typing.override
-    @readframe.ReadFrame.comic.setter
-    def comic(self, comic_in: Comic):
-        readframe.ReadFrame.comic.fset(self, comic_in)
-        self.__pair = 0
+    @ReadFrame.book.setter
+    def book(self, book_in: book.Book):
+        ReadFrame.book.fset(self, book_in)
         self.load()
         self.draw()
         self.__canvas.yview_moveto(0.0)
-        if self.orientation == readframe.HORIZONTAL_SCROLL:
+        if self.orientation == HORIZONTAL_SCROLL:
             self.__canvas.xview_moveto(0.0)
 
     @typing.override
@@ -96,25 +116,31 @@ class CanvasReadFrame(readframe.ReadFrame):
         return max(d.scale for d in self.__canvas.drawers)
 
     @typing.override
-    @readframe.ReadFrame.scale.setter
+    @ReadFrame.scale.setter
     def scale(self, scale_in: float):
         if isinstance(scale_in, (float, int)):
             scale_in = max(self._ZOOM_LIMITS[0], min(scale_in, self._ZOOM_LIMITS[1]))
             [setattr(d, "scale", scale_in) for d in self.__canvas.drawers]
-            readframe.ReadFrame.scale.fset(self, scale_in)
+            ReadFrame.scale.fset(self, scale_in)
             self.draw()
         else:
             raise ValueError(
                 f"Invalid Scale: {scale_in}")
 
     @typing.override
-    @readframe.ReadFrame.pages.setter
+    @ReadFrame.pages.setter
     def pages(self, pages_in: list):
-        pages = [p for p in pages_in if 0 <= p < self.comic.number_of_pages][:(2 if self.context.double else 1)]
-        if len(pages):
-            reverse = any([True for n, o in zip(self.pages, pages) if n > o])
-            readframe.ReadFrame.pages.fset(self, pages_in)
-            self.draw(reverse)
+        if self.book is not None:
+            pages = [p for p in pages_in if 0 <= p < len(self.book)][:(2 if self.context.double else 1)]
+            if len(pages):
+                reverse = any([True for n, o in zip(self.pages, pages) if n > o])
+                ReadFrame.pages.fset(self, pages_in)
+                if self.orientation[1] == "pages":
+                    self.draw(reverse)
+                else:
+                    self.__canvas.yview_moveto(
+                        self.comic_height /
+                        self.page_bbox[min(pages)])
 
     @property
     def double(self) -> bool:
@@ -137,18 +163,18 @@ class CanvasReadFrame(readframe.ReadFrame):
 
     @property
     def comic_width(self):
-        if self.orientation == readframe.VERTICAL_SCROLL:
+        if self.orientation == VERTICAL_SCROLL:
             return max(i.width() for i in self.__canvas.images)
-        elif self.orientation == readframe.HORIZONTAL_SCROLL:
+        elif self.orientation == HORIZONTAL_SCROLL:
             return sum(i.width() for i in self.__canvas.images)
         else:
             return sum(d.width for d in self.__canvas.drawers)
 
     @property
     def comic_height(self):
-        if self.orientation == readframe.VERTICAL_SCROLL:
+        if self.orientation == VERTICAL_SCROLL:
             return sum(i.height() for i in self.__canvas.images)
-        elif self.orientation == readframe.HORIZONTAL_SCROLL:
+        elif self.orientation == HORIZONTAL_SCROLL:
             return max(i.height() for i in self.__canvas.images)
         else:
             return max(d.height for d in self.__canvas.drawers)
@@ -212,7 +238,7 @@ class CanvasReadFrame(readframe.ReadFrame):
         if not self._page_turning:
             self._page_turning = True
             try:
-                self.__pair = 0
+                self.pair = 0
                 self.pages = [0]
             finally:
                 self._page_turning = False
@@ -222,13 +248,14 @@ class CanvasReadFrame(readframe.ReadFrame):
         self._page_turning = True
         try:
             if self.context.double:
-                self.__pair = min(max(0, self.__pair - 1),
-                                  len(self.comic.pairs) - 1)
-                self.pages = list(self.comic.pairs[self.__pair])
+                self.pair = min(
+                    max(0, self.pair - 1),
+                    len(self.book.pairs) - 1)
+                self.pages = list(self.book.pairs[self.pair])
             else:
                 self.pages = [min(
                     max(0, min(self.pages) - 1),
-                    self.comic.number_of_pages - 1)]
+                    len(self.book) - 1)]
         finally:
             self._page_turning = False
 
@@ -237,13 +264,14 @@ class CanvasReadFrame(readframe.ReadFrame):
         self._page_turning = True
         try:
             if self.context.double:
-                self.__pair = min(max(0, self.__pair + 1),
-                                  len(self.comic.pairs) - 1)
-                self.pages = list(self.comic.pairs[self.__pair])
+                self.pair = min(
+                    max(0, self.pair + 1),
+                    len(self.book.pairs) - 1)
+                self.pages = list(self.book.pairs[self.pair])
             else:
                 self.pages = [min(
                     max(0, max(self.pages) + 1),
-                    self.comic.number_of_pages - 1)]
+                    len(self.book) - 1)]
         finally:
             self._page_turning = False
 
@@ -253,12 +281,19 @@ class CanvasReadFrame(readframe.ReadFrame):
             try:
                 self._page_turning = True
                 if self.context.double:
-                    self.__pair = len(self.comic.pairs) - 1
-                    self.pages = list(self.comic.pairs[self.__pair])
+                    self.pair = len(self.book.pairs) - 1
+                    self.pages = list(self.book.pairs[self.pair])
                 else:
-                    self.pages = [self.comic.number_of_pages - 1]
+                    self.pages = [len(self.book) - 1]
             finally:
                 self._page_turning = False
+
+    @typing.override
+    def _contents(self):
+        if self.book.toc is not None:
+            self._go(self.book.toc)
+        else:
+            pass
 
     @typing.override
     def zoom_in(self, x_in: int = None, y_in: int = None):
@@ -315,11 +350,11 @@ class CanvasReadFrame(readframe.ReadFrame):
     @typing.override
     def _scroll(self, event_in: tkinter.Event):
         """ Zoom with mouse wheel """
-        if self.comic is not None:
-            if self.orientation == readframe.VERTICAL_SCROLL:
+        if self.book is not None:
+            if self.orientation == VERTICAL_SCROLL:
                 self.__canvas.yview_scroll(
                     int(-1 * (event_in.delta / 120)), "units")
-            elif self.orientation == readframe.HORIZONTAL_SCROLL:
+            elif self.orientation == HORIZONTAL_SCROLL:
                 self.__canvas.xview_scroll(
                     int(-1 * (event_in.delta / 120)), "units")
             elif self.scale <= 1.0 and self.orientation[1] == "pages":
@@ -396,7 +431,7 @@ class CanvasReadFrame(readframe.ReadFrame):
             self.__shadow = PIL.ImageTk.PhotoImage(self.__shadow)
             self.__canvas.coords(self.__shadow_id, self.page_bbox[0][0], 0)
         except (ZeroDivisionError, IndexError) as error:
-            pass
+            self.__shadow = None
         finally:
             self.__set_shadow()
 
@@ -404,25 +439,98 @@ class CanvasReadFrame(readframe.ReadFrame):
         if self.context.shadows and len(self.pages) > 1:
             self.__canvas.itemconfig(self.__shadow_id, image=self.__shadow)
             self.__canvas.tag_raise(self.__shadow_id, tkinter.ALL)
+            self.__canvas.tag_raise("links", tkinter.ALL)
+            # self.__canvas.temp = self.__canvas.create_rectangle(
+            #     self.__canvas.bbox(self.__shadow_id), width=10, outline="black")
         else:
             self.__canvas.itemconfig(self.__shadow_id, image=None)
             self.__canvas.tag_lower(self.__shadow_id, tkinter.ALL)
+            self.__canvas.tag_raise("pages", tkinter.ALL)
+            self.__canvas.tag_raise("links", tkinter.ALL)
+            try:
+                self.__canvas.delete(self.__canvas.temp)
+            except AttributeError as _:
+                pass
 
     def __set_double(self):
         self.clear_scroll()
         if self.context.double:
-            self.orientation = readframe.DOUBLE_PAGES
-            self.pages = [p for p in self.comic.pairs if min(self.pages) in p][0]
+            self.orientation = DOUBLE_PAGES
+            if self.book is not None:
+                self.pages = [p for p in self.book.pairs if min(self.pages) in p][0]
+                self.draw()
         else:
-            self.orientation = readframe.SINGLE_PAGES
-            self.pages = [min(self.pages)]
-        self.draw()
+            self.orientation = SINGLE_PAGES
+            if self.book is not None:
+                self.pages = [min(self.pages)]
+                self.draw()
 
-    def __page_enter(self):
+    def __page_enter(self, event_in: tkinter.Event):
         self.__canvas.config(cursor=self.__openhand)
 
-    def __page_leave(self):
+    def __page_leave(self, event_in: tkinter.Event):
         self.__canvas.config(cursor="")
+
+    def __link_enter(self, event_in: tkinter.Event):
+        self.__canvas.config(cursor="")
+
+    def __link_leave(self, event_in: tkinter.Event):
+        self.__page_enter(event_in)
+        # self.__canvas.config(cursor=self.__openhand)
+
+    def __add_margin(self, image_in: PIL.Image.Image) -> PIL.Image.Image:
+        if self.__margin > 0:
+            image = PIL.Image.new("RGBA", image_in.size, "white")
+            image.paste(PIL.ImageOps.contain(
+                image_in, (image_in.width - (2 * self.__margin),
+                           image_in.height - (2 * self.__margin))),
+                (self.__margin, self.__margin))
+            image.filename = image_in.filename
+            return image
+        else:
+            return image_in
+
+    def __del_page_links(self):
+        if hasattr(self.__canvas, "link_binds"):
+            for tag, seq, func in self.__canvas.link_binds:
+                try:
+                    self._binds.unbind(tag, seq, self.__canvas, func)
+                    #self.__canvas.tag_unbind(tag, seq, func_id)
+                except tkinter.TclError:
+                    pass
+            self.__canvas.delete("links")
+            self.__canvas.link_binds = []
+
+    def __add_page_links(self, page_in: int, info_in: book.BookItem):
+        page_bbox = self.page_bbox[page_in]
+        if hasattr(info_in.info, "rect"):
+            scale = (page_bbox[2] - page_bbox[0]) / info_in.info.rect.width
+        else:
+            scale = (page_bbox[2] - page_bbox[0] - (2 * self.__margin)) / info_in.width
+        for i, (bbox, page, uri) in enumerate(info_in.links):
+            box = self.__canvas.create_rectangle(
+                round(page_bbox[0] + (scale * bbox[0])),
+                round(page_bbox[1] + (scale * bbox[1])),
+                round(page_bbox[0] + (scale * bbox[2])),
+                round(page_bbox[1] + (scale * bbox[3])),
+                fill="",
+                width=0,
+                outline="black",
+                tags="links")
+            if isinstance(page, int):
+                click_handler = lambda e, p=page: self._go(p)
+            else:
+                click_handler = lambda e, p=page: webbrowser.open(p)
+            self.__canvas.link_binds.append((
+                "links", "<Button-1>", self._binds.bind(
+                    "links", "<Button-1>", self.__canvas, click_handler)))
+        self.__canvas.link_binds.append((
+            "links", "<Enter>", self._binds.bind(
+                "links", "<Enter>", self.__canvas, self.__link_enter)))
+        self.__canvas.link_binds.append((
+            "links", "<Leave>", self._binds.bind(
+                "links", "<Leave>", self.__canvas, self.__link_leave)))
+        self.__canvas.tag_raise("links")
 
     def __draw_test_params(self):
         # self.__canvas.update_idletasks()
@@ -443,7 +551,7 @@ class CanvasReadFrame(readframe.ReadFrame):
     @typing.override
     def _draw(self, pages_in: list[int] = None,
                reverse_in: bool = False,
-               progress_in: popup.ProgressBar = None):
+               progress_in: ProgressBar = None):
         if self.orientation[1] == "pages":
             self.__pages_draw(pages_in, reverse_in, progress_in)
         elif self.orientation[1] == "scroll":
@@ -454,13 +562,12 @@ class CanvasReadFrame(readframe.ReadFrame):
         self._draw_id = None
 
     # <--- AI Generated solutions ---> #
-    def __pages_draw(self, pages_in: list[PIL.Image.Image] = None, reverse_in: bool = False,
-                     progress_in: popup.ProgressBar = None):
+    def __pages_draw(self, pages_in: typing.List[int] = None, reverse_in: bool = False,
+                     progress_in: ProgressBar = None):
         """Calculates layouts and perfectly centers single or double page spreads."""
-        pages = [(self.comic[p] if p is not None else None) for p in (
-            pages_in if pages_in is not None else self.pages)]
-        pages = list(reversed(pages)) if (
-            self.__manga) else pages
+        if self.book is not None:
+            self.book.wait_on_loading()
+        pages = self.__page_items(pages_in)
         if progress_in is not None:
             progress_in.max = len(pages_in) + 1
 
@@ -471,17 +578,23 @@ class CanvasReadFrame(readframe.ReadFrame):
             # Move the center image left
             pass
 
+        self.__del_page_links()
+
         # Draw the page images on the canvas
-        items = list(enumerate(zip(self.__canvas.drawers, pages, pages_in)))
+        items = list(enumerate(zip(self.__canvas.drawers, pages)))
         reverse = not reverse_in if self.__manga else reverse_in
         total_width, max_width, total_height, max_height = 0, 0, 0, 0
-        for i, (drawer, page, number) in (items if reverse else reversed(items)):
+        for i, (drawer, page) in (items if reverse else reversed(items)):
             if progress_in is not None:
                 progress_in.text = f"Drawing: {page.filename}..."
-            if len(pages) > 1 and self.context.animate:
-                drawer.change(page, reverse, i)
+            if isinstance(page.object, PIL.Image.Image):
+                if len(pages) > 1 and self.context.animate:
+                    drawer.change(
+                        self.__add_margin(page.object), reverse, i)
+                else:
+                    drawer.image = page.object
             else:
-                drawer.image = page
+                print(f"Ignoring Page: {page.filename}: {page.type}")
 
             total_width, max_width, total_height, max_height = (
                 total_width + drawer.width, max(max_width, drawer.width),
@@ -509,43 +622,49 @@ class CanvasReadFrame(readframe.ReadFrame):
         # self.update_idletasks()
         self.__center_viewport()
 
+        for i, (drawer, page) in (items if reverse else reversed(items)):
+            if isinstance(page.object, PIL.Image.Image):
+                self.__add_page_links(i, page)
+
         if progress_in is not None:
             progress_in.progress()
 
         if self._DEBUG:
             self.__draw_test_params()
 
-    def __scroll_draw(self, pages_in: list[PIL.Image.Image] = None,
-                      progress_in: popup.ProgressBar = None):
+    def __scroll_draw(self, pages_in: list[int] = None,
+                      progress_in: ProgressBar = None):
         self.__canvas.drawers[0].image, self.__canvas.drawers[1].image = None, None
-        pages_in = pages_in if pages_in is not None else (
-            self.comic.pages if self.comic is not None else [])
+        pages = self.__page_items(list(range(len(self.book.pages))))
         if progress_in is not None:
-            progress_in.max = len(pages_in)
+            progress_in.max = len(pages)
         self.__canvas.images, self.__canvas.image_ids, x, y, width, height = [], [], 0, 0, 0, 0
         size = (
-            300000 if self.orientation == readframe.HORIZONTAL_SCROLL else int(self.size[0] * self.scale),
-            300000 if self.orientation == readframe.VERTICAL_SCROLL else int(self.size[1] * self.scale))
-        for page in pages_in:
+            300000 if self.orientation == HORIZONTAL_SCROLL else int(self.size[0] * self.scale),
+            300000 if self.orientation == VERTICAL_SCROLL else int(self.size[1] * self.scale))
+        for i, page in enumerate(pages):
             if progress_in is not None:
                 progress_in.text = f"Drawing: {pathlib.Path(page.filename).name}..."
-            self.__canvas.images.append(
-                PIL.ImageTk.PhotoImage(
-                    PIL.ImageOps.contain(
-                        page, size)))
-            self.__canvas.image_ids.append(
-                self.__canvas.create_image(
-                    x, y, image=self.__canvas.images[-1],
-                    anchor=tkinter.NW, tag="scroll"))
-            if self.orientation == readframe.VERTICAL_SCROLL:
-                y += self.__canvas.images[-1].height()
-                width, height = max(width, self.__canvas.images[-1].width()), y
-            elif self.orientation == readframe.HORIZONTAL_SCROLL:
-                x += self.__canvas.images[-1].width()
-                width, height = x, max(height, self.__canvas.images[-1].height())
-            else:
-                raise ValueError(
-                    f"Invalid Orientation: {self.orientation}")
+            if isinstance(page.object, PIL.Image.Image):
+                self.__canvas.images.append(
+                    PIL.ImageTk.PhotoImage(
+                        PIL.ImageOps.contain(
+                            page.object, size)))
+                self.__canvas.image_ids.append(
+                    self.__canvas.create_image(
+                        x, y, image=self.__canvas.images[-1],
+                        anchor=tkinter.NW, tag="scroll"))
+                if self.orientation == VERTICAL_SCROLL:
+                    y += self.__canvas.images[-1].height()
+                    width, height = max(width, self.__canvas.images[-1].width()), y
+                elif self.orientation == HORIZONTAL_SCROLL:
+                    x += self.__canvas.images[-1].width()
+                    width, height = x, max(height, self.__canvas.images[-1].height())
+                else:
+                    raise ValueError(
+                        f"Invalid Orientation: {self.orientation}")
+
+                self.__add_page_links(i, page)
 
             if progress_in is not None:
                 progress_in.progress()
@@ -567,15 +686,19 @@ class CanvasReadFrame(readframe.ReadFrame):
     def __pair_len(pair_in: tuple | list) -> int:
         return len([p for p in pair_in if p is not None])
 
+    def __page_items(self, pages_in: typing.List[int] = None):
+        pages = [p for _, p in [(self.book.pages[p] if p is not None else None) for p in (
+            pages_in if pages_in is not None else self.pages)]]
+        return list(reversed(pages)) if (
+            self.__manga) else pages
+
 
 if __name__ == '__main__':
     root = tkinter.Tk()
     root.geometry("1200x1200")
 
-    file = pathlib.Path(__file__).parent.parent / "test" / "Watchmen.cbr"
-    book = Comic(file, root)
-    book.load()
-    canvasframe = CanvasReadFrame(root, book)
+    file = pathlib.Path(__file__).parent.parent / "test" / "AX3LBRAVO - Damsels in Distress.cbz"
+    canvasframe = CanvasReadFrame(root, file)
     canvasframe.pack(fill=tkinter.BOTH, expand=True)
     root.after(50, canvasframe.load)
     root.mainloop()
