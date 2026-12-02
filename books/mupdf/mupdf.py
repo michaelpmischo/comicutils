@@ -387,6 +387,7 @@ class MuPdfFile(pymupdf.Document):
             try:
                 opf = xml.etree.ElementTree.fromstring(z.read(f'{opf_path}'))
             except KeyError as _:
+                print(f'Failed gto open OPF: {opf_path}')
                 return None
 
             # Method A: EPUB 3 standard (item with properties="cover-image")
